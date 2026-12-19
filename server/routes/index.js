@@ -6,11 +6,13 @@ const employees = require('../controllers/employees');
 
 router.post('/auth/register', authController.register);
 router.post('/auth/login', authController.login);
+router.get('/departments', core.departments);
 router.use(auth);
 router.get('/me', core.me);
 router.get('/employees', allow('Admin', 'Manager'), employees.list);
 router.post('/employees', allow('Admin', 'Manager'), employees.create);
 router.patch('/employees/:id', allow('Admin', 'Manager'), employees.update);
+router.patch('/employees/:id/role-request', allow('Admin'), employees.reviewRoleRequest);
 router.patch('/employees/:id/active', allow('Admin', 'Manager'), employees.setActive);
 router.delete('/employees/:id', allow('Admin', 'Manager'), employees.remove);
 router.post('/leaves', allow('Employee'), core.applyLeave);

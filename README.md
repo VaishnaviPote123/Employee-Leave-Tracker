@@ -9,7 +9,7 @@ A MERN application for employee directory management, leave requests, shift plan
 - Employee directory with create, edit, deactivate, reactivate and permanent delete actions.
 - Manager permissions are restricted to their own department. Managers can assign Employee or Manager roles, but cannot assign Admin.
 - Admins can manage all departments and assign any role.
-- Public sign-up creates Employee accounts only; users cannot self-assign privileged roles.
+- Public sign-up offers a fixed department list and Employee/Manager/Admin choices. Accounts are created immediately with Employee access; Manager/Admin requests require Admin approval.
 - Leave submission, cancellation, approval and rejection.
 - Shift templates, staffing requirements and rota generation.
 - Rota generation considers approved leave, required skills, weekly hour limits, overlapping shifts and minimum rest time.
@@ -63,11 +63,43 @@ npm run dev
 
 Open `http://localhost:5173`.
 
-## First Admin account
+## Registration and role requests
 
-Public registration deliberately creates Employee accounts only. To bootstrap the first Admin, register normally, then use MongoDB Compass to edit that user's `role` field to `Admin` in the `users` collection. After this one-time bootstrap, the Admin can add employees and promote Managers/Admins through the application.
+Registration offers these departments:
+
+- Information Technology
+- Human Resources
+- Finance & Accounting
+- Sales & Marketing
+- Operations
+- Administration
+- Customer Support
+- Research & Development
+- Legal & Compliance
+- IT Security
+- Engineering
+- Quality Assurance
+
+Account creation is immediate. Every public registration starts with Employee access. Selecting Manager or Admin records a role request; it does not grant those privileges. An existing Admin can approve or reject requests from Employee management. Approval changes the user's role; rejection leaves the account as an Employee.
+
+To bootstrap the first Admin, register normally, then use MongoDB Compass to edit that user's `role` field to `Admin` in the `users` collection. After this one-time bootstrap, the Admin can manage role requests and promote employees through the application.
 
 Do not expose the bootstrap Admin credentials or MongoDB connection string. Never commit `.env` files.
+
+## Run tests
+
+From `server`:
+
+```powershell
+npm test
+```
+
+From `client`:
+
+```powershell
+npm test
+npm run build
+```
 
 ## Employee permission matrix
 
@@ -97,7 +129,8 @@ The rota view now shows an employee-by-day calendar for each rota. Active employ
 
 ### Shift status and shift swaps
 - The rota calendar lists active employees in the rota's department and shows each day as a scheduled, in-progress, completed, leave, or off-duty status.
-- Employees can request a shift exchange with a colleague who has a shift on the same date. Requests are visible to the requester, the colleague, and the department manager.
+- Employees can request a shift exchange from the Swaps page or their published rota by selecting one of their shifts and a colleague assigned on the same date. Requests are visible to the requester, the colleague, and the department manager.
+- Employees can mark a request as an emergency so it is prioritized in the swap review list. Emergency requests still require manager approval and are subject to the same leave-conflict checks.
 - Managers can approve or reject requests. Approval exchanges the two employees' assignments on the published rota; it does not simply change the request label.
 - Shift status is calculated from the shift date and configured start/end times on the client. It is a display status, not a separate manually editable database field.
 

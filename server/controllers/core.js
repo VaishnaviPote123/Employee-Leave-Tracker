@@ -1,9 +1,11 @@
 const { User, Leave, Balance, Shift, Requirement, Rota, Swap } = require('../models');
 const audit = require('../utils/audit');
 const { regenerateAffected } = require('../services/automation');
+const departments = require('../config/departments');
 const id = value => String(value?._id || value);
 
 exports.me = async (req, res) => res.json(req.user);
+exports.departments = async (req, res) => res.json(departments);
 exports.applyLeave = async (req, res) => {
   const { type, startDate, endDate, reason } = req.body;
   const start = new Date(startDate), end = new Date(endDate);
@@ -122,8 +124,9 @@ exports.deleteRota = async (req, res) => {
 };
 
 exports.swapRequest = async (req, res) => {
-  const { assignment: assignmentId, requestedWith: requestedWithId, note } = req.body;
+  const { assignment: assignmentId, requestedWith: requestedWithId, note, emergency } = req.body;
   if (!assignmentId || !requestedWithId) return res.status(400).json({ message: 'Select a shift and an employee to swap with.' });
+  if (emergency !== undefined && typeof emergency !== 'boolean') return res.status(400).json({ message: 'Emergency must be a boolean value.' });
   if (id(req.user._id) === String(requestedWithId)) return res.status(400).json({ message: 'You cannot request a swap with yourself.' });
   const rota = await Rota.findOne({ status: 'Published', 'assignments._id': assignmentId });
   if (!rota) return res.status(404).json({ message: 'Published shift assignment not found.' });
@@ -135,14 +138,14 @@ exports.swapRequest = async (req, res) => {
   if (!matchingAssignment) return res.status(400).json({ message: 'That employee does not have a shift on the same date to exchange.' });
   const existing = await Swap.findOne({ assignment: assignmentId, status: 'Pending' });
   if (existing) return res.status(409).json({ message: 'A swap request is already pending for this shift.' });
-  const swap = await Swap.create({ requester: req.user._id, assignment: assignmentId, requestedWith: partner._id, note });
-  await audit(req.user._id, 'Shift swap requested', 'Swap', swap._id);
+  const swap = await Swap.create({ requester: req.user._id, assignment: assignmentId, requestedWith: partner._id, note, emergency: emergency === true });
+  await audit(req.user._id, 'Shift swap requested', 'Swap', swap._id, { emergency: swap.emergency });
   res.status(201).json(swap);
 };
 exports.swaps = async (req, res) => {
   let filter = {};
   if (req.user.role === 'Employee') filter = { $or: [{ requester: req.user._id }, { requestedWith: req.user._id }] };
-  let items = await Swap.find(filter).populate('requester requestedWith reviewedBy', 'name department').sort('-createdAt');
+  let items = await Swap.find(filter).populate('requester requestedWith reviewedBy', 'name department').sort({ emergency: -1, createdAt: -1 });
   if (req.user.role === 'Manager') items = items.filter(item => item.requester?.department === req.user.department && item.requestedWith?.department === req.user.department);
   const rotas = await Rota.find({ 'assignments._id': { $in: items.map(item => item.assignment) } }).populate('assignments.shift');
   const assignmentMap = new Map();

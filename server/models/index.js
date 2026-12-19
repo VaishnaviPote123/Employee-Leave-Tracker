@@ -3,7 +3,7 @@ const { Schema, model } = mongoose;
 const userSchema = new Schema({
   name:{type:String,required:true,trim:true}, email:{type:String,required:true,unique:true,lowercase:true},
   password:{type:String,required:true}, role:{type:String,enum:['Admin','Manager','Employee'],default:'Employee'},
-  department:{type:String,default:'General'}, skills:[String], weeklyHourLimit:{type:Number,default:40},
+  requestedRole:{type:String,enum:['Admin','Manager']}, department:{type:String,default:'General'}, skills:[String], weeklyHourLimit:{type:Number,default:40},
   minRestHours:{type:Number,default:11}, active:{type:Boolean,default:true}
 },{timestamps:true});
 const leaveSchema = new Schema({
@@ -38,6 +38,7 @@ const rotaSchema = new Schema({
 const swapSchema = new Schema({
   requester:{type:Schema.Types.ObjectId,ref:'User',required:true}, assignment:{type:Schema.Types.ObjectId,required:true},
   requestedWith:{type:Schema.Types.ObjectId,ref:'User'}, note:String,
+  emergency:{type:Boolean,default:false},
   status:{type:String,enum:['Pending','Approved','Rejected'],default:'Pending'}, reviewedBy:{type:Schema.Types.ObjectId,ref:'User'}
 },{timestamps:true});
 const auditSchema = new Schema({actor:{type:Schema.Types.ObjectId,ref:'User'},action:String,entityType:String,entityId:String,details:Schema.Types.Mixed},{timestamps:true});

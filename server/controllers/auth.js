@@ -1,17 +1,30 @@
 const bcrypt = require('bcryptjs');
 const jwt = require('jsonwebtoken');
 const { User } = require('../models');
+const departments = require('../config/departments');
 
 exports.register = async (req, res) => {
   try {
-    const { name, email, password, department } = req.body;
+    const { name, email, password, department, requestedRole = 'Employee' } = req.body;
     if (!name?.trim() || !email?.trim() || !password || password.length < 8) {
       return res.status(400).json({ message: 'Name, email and password (at least 8 characters) are required.' });
     }
+    if (!departments.includes(department)) return res.status(400).json({ message: 'Select a department from the available list.' });
+    if (!['Employee', 'Manager', 'Admin'].includes(requestedRole)) return res.status(400).json({ message: 'Select a valid role.' });
     const normalizedEmail = email.trim().toLowerCase();
     if (await User.findOne({ email: normalizedEmail })) return res.status(409).json({ message: 'Email already registered.' });
-    const user = await User.create({ name: name.trim(), email: normalizedEmail, password: await bcrypt.hash(password, 12), department: department?.trim() || 'General', role: 'Employee' });
-    res.status(201).json({ message: 'Employee account created. Please sign in.', user: { id: user._id, name: user.name, email: user.email, role: user.role } });
+    const user = await User.create({
+      name: name.trim(),
+      email: normalizedEmail,
+      password: await bcrypt.hash(password, 12),
+      department,
+      role: 'Employee',
+      requestedRole: requestedRole === 'Employee' ? undefined : requestedRole
+    });
+    const message = requestedRole === 'Employee'
+      ? 'Employee account created. Please sign in.'
+      : `Employee account created. Your ${requestedRole} role request is pending Admin review.`;
+    res.status(201).json({ message, user: { id: user._id, name: user.name, email: user.email, department: user.department, role: user.role, requestedRole: user.requestedRole } });
   } catch (error) { res.status(500).json({ message: error.code === 11000 ? 'Email already registered.' : 'Unable to create account.' }); }
 };
 

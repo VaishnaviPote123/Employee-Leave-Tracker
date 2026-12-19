@@ -11,7 +11,11 @@ exports.list = async (req, res) => {
     ? {}
     : { department: req.user.department, role: { $in: ['Employee', 'Manager'] } };
   const users = await safeUser(User.find(filter));
-  res.json(users);
+  res.json(isAdmin(req.user) ? users : users.map(user => {
+    const output = user.toObject();
+    delete output.requestedRole;
+    return output;
+  }));
 };
 
 exports.create = async (req, res) => {
@@ -47,6 +51,7 @@ exports.update = async (req, res) => {
   if (!sameDepartment(req.user, target)) return res.status(403).json({ message: 'You can manage employees only in your own department.' });
   const allowed = ['name', 'department', 'skills', 'weeklyHourLimit', 'minRestHours', 'role', 'active'];
   for (const key of allowed) if (req.body[key] !== undefined) target[key] = req.body[key];
+  if (isAdmin(req.user) && req.body.role !== undefined) target.requestedRole = undefined;
   if (!isAdmin(req.user)) {
     target.department = req.user.department;
     if (target.role === 'Admin') return res.status(403).json({ message: 'Managers cannot assign the Admin role.' });
@@ -56,6 +61,21 @@ exports.update = async (req, res) => {
   if (target.name) target.name = target.name.trim();
   await target.save();
   await audit(req.user._id, 'Employee updated', 'User', target._id, { changedFields: Object.keys(req.body) });
+  const output = target.toObject(); delete output.password;
+  res.json(output);
+};
+
+exports.reviewRoleRequest = async (req, res) => {
+  const { status } = req.body;
+  if (!['Approved', 'Rejected'].includes(status)) return res.status(400).json({ message: 'Status must be Approved or Rejected.' });
+  if (!mongoose.isValidObjectId(req.params.id)) return res.status(400).json({ message: 'Invalid employee id.' });
+  const target = await User.findById(req.params.id);
+  if (!target || !target.requestedRole) return res.status(404).json({ message: 'Role request not found.' });
+  if (status === 'Approved') target.role = target.requestedRole;
+  const requestedRole = target.requestedRole;
+  target.requestedRole = undefined;
+  await target.save();
+  await audit(req.user._id, `Role request ${status.toLowerCase()}`, 'User', target._id, { requestedRole });
   const output = target.toObject(); delete output.password;
   res.json(output);
 };
