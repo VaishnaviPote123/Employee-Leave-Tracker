@@ -10,7 +10,7 @@ const shiftKind = shift => {
   if (value.includes('night') || /\bngt\b/.test(value)) return 'night';
   return null;
 };
-exports.generate = async ({ startDate, endDate, department = 'All', actor }) => {
+exports.generate = async ({ startDate, endDate, department = 'All', actor, previewEmployeeId }) => {
   const start = day(startDate), end = day(endDate);
   if (!startDate || !endDate || Number.isNaN(+start) || Number.isNaN(+end) || end < start || (end - start) / DAY > 30) {
     throw new Error('Choose a valid date range of up to 31 days.');
@@ -65,14 +65,20 @@ exports.generate = async ({ startDate, endDate, department = 'All', actor }) => 
     const { allocation } = getWeekEmployees(date);
     for (const item of allocation) {
       const employeeId = String(item.employee._id);
+      if (previewEmployeeId && employeeId !== String(previewEmployeeId)) continue;
       const onLeave = leaves.some(leave => String(leave.employee) === employeeId && day(leave.startDate) <= date && day(leave.endDate) >= date);
       if (onLeave) continue;
       assignments.push({ employee: item.employee._id, shift: item.shift._id, date, department: item.employee.department });
     }
   }
 
+  if (previewEmployeeId) return assignments;
+
   const previous = await Rota.findOne({ startDate: start, endDate: end, department, status: 'Draft' }).sort({ revision: -1 });
   const revision = previous ? previous.revision + 1 : 1;
   if (previous) await Rota.updateMany({ startDate: start, endDate: end, department, status: 'Draft' }, { $set: { status: 'Superseded' } });
   return Rota.create({ startDate: start, endDate: end, department, status: 'Draft', assignments, shortages, generatedBy: actor, revision });
 };
+
+exports.previewEmployeeAssignments = ({ startDate, endDate, department = 'All', employeeId }) =>
+  exports.generate({ startDate, endDate, department, previewEmployeeId: employeeId });

@@ -37,6 +37,7 @@ const rotaSchema = new Schema({
 },{timestamps:true});
 const swapSchema = new Schema({
   requester:{type:Schema.Types.ObjectId,ref:'User',required:true}, assignment:{type:Schema.Types.ObjectId,required:true},
+  requestedAssignment:{type:Schema.Types.ObjectId},
   requestedWith:{type:Schema.Types.ObjectId,ref:'User'}, note:String,
   emergency:{type:Boolean,default:false},
   status:{type:String,enum:['Pending','Approved','Rejected'],default:'Pending'}, reviewedBy:{type:Schema.Types.ObjectId,ref:'User'}

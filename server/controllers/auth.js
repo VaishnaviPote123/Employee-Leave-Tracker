@@ -2,6 +2,7 @@ const bcrypt = require('bcryptjs');
 const jwt = require('jsonwebtoken');
 const { User } = require('../models');
 const departments = require('../config/departments');
+const automation = require('../services/automation');
 
 exports.register = async (req, res) => {
   try {
@@ -21,10 +22,12 @@ exports.register = async (req, res) => {
       role: 'Employee',
       requestedRole: requestedRole === 'Employee' ? undefined : requestedRole
     });
+    const rotaSync = await automation.addEmployeeToRotas(user, null);
     const message = requestedRole === 'Employee'
       ? 'Employee account created. Please sign in.'
       : `Employee account created. Your ${requestedRole} role request is pending Admin review.`;
-    res.status(201).json({ message, user: { id: user._id, name: user.name, email: user.email, department: user.department, role: user.role, requestedRole: user.requestedRole } });
+    const rotaWarning = rotaSync.warnings.length ? ' One or more existing rotas could not be updated.' : '';
+    res.status(201).json({ message: `${message}${rotaWarning}`, user: { id: user._id, name: user.name, email: user.email, department: user.department, role: user.role, requestedRole: user.requestedRole } });
   } catch (error) { res.status(500).json({ message: error.code === 11000 ? 'Email already registered.' : 'Unable to create account.' }); }
 };
 

@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { Activity, CalendarDays, Users, Clock3, LayoutDashboard, CalendarCheck, BriefcaseBusiness, ArrowLeftRight, LogOut, Plus, Search, Pencil, Trash2, UserCheck, UserX, RefreshCw, ShieldCheck, Menu, X, CheckCircle2, AlertCircle } from 'lucide-react';
 import api from './api';
+import { getShiftTypeOptions, SHIFT_TYPES, shiftTypeKey, shiftTypeLabel } from './shiftTypes';
 
 const today = () => new Date().toISOString().slice(0, 10);
 const initialEmployee = { name: '', email: '', password: '', department: 'General', role: 'Employee', skills: '', weeklyHourLimit: 40, minRestHours: 11 };
@@ -76,9 +77,17 @@ export default function App() {
     event.preventDefault();
     await run(async () => {
       const payload = { name: employeeForm.name, department: employeeForm.department, role: employeeForm.role, skills: employeeForm.skills.split(',').map(x => x.trim()).filter(Boolean), weeklyHourLimit: Number(employeeForm.weeklyHourLimit), minRestHours: Number(employeeForm.minRestHours) };
-      if (!editing) { Object.assign(payload, { email: employeeForm.email, password: employeeForm.password }); await api.post('/employees', payload); }
+      let successMessage = editing ? 'Employee updated.' : 'Employee added.';
+      let syncWarning = false;
+      if (!editing) {
+        Object.assign(payload, { email: employeeForm.email, password: employeeForm.password });
+        const response = await api.post('/employees', payload);
+        syncWarning = Boolean(response.data.rotaSyncWarning);
+        successMessage = response.data.rotaSyncWarning
+          || (response.data.rotasUpdated ? `Employee added to ${response.data.rotasUpdated} existing rota(s).` : successMessage);
+      }
       else await api.patch(`/employees/${editing._id}`, payload);
-      setEmployeeModal(false); await loadPage('Employees'); showNotice(editing ? 'Employee updated.' : 'Employee added.');
+      setEmployeeModal(false); await loadPage('Employees'); showNotice(successMessage, syncWarning ? 'error' : 'success');
     });
   };
   const toggleActive = employee => patch(`/employees/${employee._id}/active`, { active: !employee.active }, 'Employees');
@@ -155,15 +164,50 @@ function AuthScreen({ mode, setMode, form, setForm, submit, busy, notice }) {
   </form></div>;
 }
 
-function Dashboard({ data, user, go }) { const cards = user.role === 'Employee' ? [{ label: 'My pending requests', value: data.myPendingLeaves || 0, icon: Clock3, color: 'violet' }, { label: 'Approved leaves', value: data.approvedLeaves || 0, icon: CalendarCheck, color: 'green' }, { label: 'Published rotas', value: data.publishedRotas || 0, icon: CalendarDays, color: 'blue' }] : [{ label: 'Active employees', value: data.employees || 0, icon: Users, color: 'violet' }, { label: 'Pending requests', value: data.pendingLeaves || 0, icon: Clock3, color: 'amber' }, { label: 'Approved leaves', value: data.approvedLeaves || 0, icon: CalendarCheck, color: 'green' }, { label: 'Published rotas', value: data.publishedRotas || 0, icon: CalendarDays, color: 'blue' }]; return <div className="dashboard"><div className="welcome-banner"><div><span className="eyebrow">YOUR WORKSPACE</span><h2>Good to see you, {user.name?.split(' ')[0]} <span>✦</span></h2><p>{user.role === 'Employee' ? 'Keep track of your leave requests and upcoming shifts.' : 'Here is what is happening across your workforce today.'}</p></div><div className="banner-art"><div className="art-circle"><CalendarCheck size={42}/></div><span className="art-spark spark-a">✦</span><span className="art-spark spark-b">✧</span></div></div><div className="stat-grid">{cards.map(card => <div className="stat-card" key={card.label}><div className={`stat-icon ${card.color}`}><card.icon size={20}/></div><span>{card.label}</span><strong>{card.value}</strong><small>Current overview</small></div>)}</div><div className="dashboard-bottom"><section className="panel quick-panel"><div className="panel-heading"><div><span className="eyebrow">GET THINGS DONE</span><h2>Quick actions</h2></div></div><div className="quick-actions"><button onClick={() => go('Leaves')}><span className="quick-icon violet"><CalendarCheck size={19}/></span><span><b>{user.role === 'Employee' ? 'Apply for leave' : 'Review leave requests'}</b><small>Manage time off</small></span><span className="chevron">›</span></button>{user.role !== 'Employee' && <button onClick={() => go('Employees')}><span className="quick-icon blue"><Users size={19}/></span><span><b>Manage employees</b><small>People and permissions</small></span><span className="chevron">›</span></button>}<button onClick={() => go('Rota')}><span className="quick-icon green"><CalendarDays size={19}/></span><span><b>View rota</b><small>Check team schedules</small></span><span className="chevron">›</span></button></div></section><section className="panel info-panel"><div className="panel-heading"><div><span className="eyebrow">ACCESS LEVEL</span><h2>Your role</h2></div><ShieldCheck size={21} className="muted-icon"/></div><div className="access-role">{user.role}</div><p>{user.role === 'Admin' ? 'Organization-wide access across all departments, including role administration.' : user.role === 'Manager' ? `Department-level access for ${user.department}. You can manage team members but cannot assign Admin privileges.` : 'Employee access to your leave requests and published work schedule.'}</p><div className="access-dept"><span>Department</span><b>{user.department || 'General'}</b></div></section></div></div>; }
+function Dashboard({ data, user, go }) {
+  const leaveBalance = data.leaveBalance || {
+    year: new Date().getUTCFullYear(),
+    allowance: 40,
+    used: 0,
+    remaining: 40
+  };
+  const cards = user.role === 'Employee'
+    ? [
+      { label: 'My pending requests', value: data.myPendingLeaves || 0, icon: Clock3, color: 'violet' },
+      { label: 'Leaves remaining', value: leaveBalance.remaining, detail: `${leaveBalance.used} of ${leaveBalance.allowance} leaves used in ${leaveBalance.year}`, icon: CalendarCheck, color: 'green' },
+      { label: 'Approved leaves', value: data.approvedLeaves || 0, icon: CalendarCheck, color: 'blue' },
+      { label: 'Published rotas', value: data.publishedRotas || 0, icon: CalendarDays, color: 'blue' }
+    ]
+    : [
+      { label: 'Active employees', value: data.employees || 0, icon: Users, color: 'violet' },
+      { label: 'Pending requests', value: data.pendingLeaves || 0, icon: Clock3, color: 'amber' },
+      { label: 'Approved leaves', value: data.approvedLeaves || 0, icon: CalendarCheck, color: 'green' },
+      { label: 'Published rotas', value: data.publishedRotas || 0, icon: CalendarDays, color: 'blue' }
+    ];
+  return <div className="dashboard">
+    <div className="welcome-banner"><div><span className="eyebrow">YOUR WORKSPACE</span><h2>Good to see you, {user.name?.split(' ')[0]} <span>✦</span></h2><p>{user.role === 'Employee' ? 'Keep track of your yearly leave balance, requests, and upcoming shifts.' : 'Here is what is happening across your workforce today.'}</p></div><div className="banner-art"><div className="art-circle"><CalendarCheck size={42}/></div><span className="art-spark spark-a">✦</span><span className="art-spark spark-b">✧</span></div></div>
+    <div className="stat-grid">{cards.map(card => <div className="stat-card" key={card.label}><div className={`stat-icon ${card.color}`}><card.icon size={20}/></div><span>{card.label}</span><strong>{card.value}</strong><small>{card.detail || 'Current overview'}</small></div>)}</div>
+    <div className="dashboard-bottom">
+      <section className="panel quick-panel"><div className="panel-heading"><div><span className="eyebrow">GET THINGS DONE</span><h2>Quick actions</h2></div></div><div className="quick-actions"><button onClick={() => go('Leaves')}><span className="quick-icon violet"><CalendarCheck size={19}/></span><span><b>{user.role === 'Employee' ? 'Apply for leave' : 'Review leave requests'}</b><small>Manage time off</small></span><span className="chevron">›</span></button>{user.role !== 'Employee' && <button onClick={() => go('Employees')}><span className="quick-icon blue"><Users size={19}/></span><span><b>Manage employees</b><small>People and permissions</small></span><span className="chevron">›</span></button>}<button onClick={() => go('Rota')}><span className="quick-icon green"><CalendarDays size={19}/></span><span><b>View rota</b><small>Check team schedules</small></span><span className="chevron">›</span></button></div></section>
+      <section className="panel info-panel"><div className="panel-heading"><div><span className="eyebrow">ACCESS LEVEL</span><h2>Your role</h2></div><ShieldCheck size={21} className="muted-icon"/></div><div className="access-role">{user.role}</div><p>{user.role === 'Admin' ? 'Organization-wide access across all departments, including role administration.' : user.role === 'Manager' ? `Department-level access for ${user.department}. You can manage team members but cannot assign Admin privileges.` : 'Employee access to your leave requests and published work schedule.'}</p><div className="access-dept"><span>Department</span><b>{user.department || 'General'}</b></div>{user.role === 'Employee' && <div className="access-dept"><span>Employee status</span><b>{user.active === false ? 'Inactive' : 'Active'}</b></div>}</section>
+    </div>
+  </div>;
+}
 
 function LeavesPage({ rows, user, leave, setLeave, busy, submit, patch }) { return <div className="page-stack">{user.role === 'Employee' && <section className="panel"><div className="panel-heading"><div><span className="eyebrow">TIME OFF</span><h2>Request leave</h2><p>Submit your dates for manager review.</p></div></div><form className="leave-form" onSubmit={submit}><label>Leave type<select value={leave.type} onChange={e => setLeave({ ...leave, type: e.target.value })}>{['Annual','Sick','Casual','Unpaid','Other'].map(x => <option key={x}>{x}</option>)}</select></label><label>Start date<input type="date" required value={leave.startDate} onChange={e => setLeave({ ...leave, startDate: e.target.value })}/></label><label>End date<input type="date" min={leave.startDate} required value={leave.endDate} onChange={e => setLeave({ ...leave, endDate: e.target.value })}/></label><label className="reason-field">Reason<input value={leave.reason} onChange={e => setLeave({ ...leave, reason: e.target.value })} placeholder="Optional note"/></label><button className="primary-btn" disabled={busy}>Submit request</button></form></section>}<section className="panel"><div className="panel-heading"><div><span className="eyebrow">LEAVE MANAGEMENT</span><h2>{user.role === 'Employee' ? 'My requests' : 'Leave requests'}</h2></div></div><div className="table-scroll"><table className="data-table"><thead><tr>{user.role !== 'Employee' && <th>EMPLOYEE</th>}<th>TYPE</th><th>START</th><th>END</th><th>STATUS</th><th>ACTIONS</th></tr></thead><tbody>{rows.map(row => <tr key={row._id}>{user.role !== 'Employee' && <td>{row.employee?.name || '—'}<small className="cell-sub">{row.employee?.department}</small></td>}<td>{row.type}</td><td>{dateText(row.startDate)}</td><td>{dateText(row.endDate)}</td><td><span className={`status-pill ${row.status?.toLowerCase()}`}>{row.status}</span></td><td>{user.role === 'Employee' && ['Pending','Approved'].includes(row.status) && <button className="small-btn" onClick={() => patch(`/leaves/${row._id}/cancel`, {})}>Cancel</button>}{user.role !== 'Employee' && row.status === 'Pending' && <div className="actions"><button className="small-btn approve" onClick={() => patch(`/leaves/${row._id}/review`, { status: 'Approved' })}>Approve</button><button className="small-btn reject" onClick={() => patch(`/leaves/${row._id}/review`, { status: 'Rejected' })}>Reject</button></div>}</td></tr>)}</tbody></table>{!rows.length && <div className="empty-state">No leave requests found.</div>}</div></section></div>; }
 
 function RotaPage({ rows, user, rota, setRota, busy, generate, patch, requestSwap, deleteRota }) {
   const [swapTarget, setSwapTarget] = useState(null);
-  const [swapEmployee, setSwapEmployee] = useState('');
+  const [swapShiftKey, setSwapShiftKey] = useState('');
+  const [swapAssignmentId, setSwapAssignmentId] = useState('');
   const [swapNote, setSwapNote] = useState('');
   const [swapEmergency, setSwapEmergency] = useState(false);
+  const availableSwapShifts = swapTarget
+    ? getShiftTypeOptions(swapTarget.partners.map(partner => partner.assignment), swapTarget.assignment.shift)
+    : [];
+  const hasAvailableSwapShifts = availableSwapShifts.some(type => !type.disabled);
+  const matchingSwapPartners = swapTarget?.partners.filter(partner => shiftTypeKey(partner.assignment.shift) === swapShiftKey) || [];
+  const selectedSwapPartner = matchingSwapPartners.find(partner => String(partner.assignment._id) === swapAssignmentId);
   const makeDays = (startValue, endValue) => {
     const start = new Date(`${String(startValue).slice(0, 10)}T00:00:00Z`);
     const end = new Date(`${String(endValue).slice(0, 10)}T00:00:00Z`);
@@ -187,10 +231,16 @@ function RotaPage({ rows, user, rota, setRota, busy, generate, patch, requestSwa
   };
   const submitSwap = async event => {
     event.preventDefault();
-    if (!swapTarget || !swapEmployee) return;
-    const submitted = await requestSwap({ assignment: swapTarget.assignment._id, requestedWith: swapEmployee, note: swapNote, emergency: swapEmergency });
+    if (!swapTarget || !selectedSwapPartner) return;
+    const submitted = await requestSwap({
+      assignment: swapTarget.assignment._id,
+      requestedAssignment: selectedSwapPartner.assignment._id,
+      requestedWith: selectedSwapPartner.employee._id,
+      note: swapNote,
+      emergency: swapEmergency
+    });
     if (!submitted) return;
-    setSwapTarget(null); setSwapEmployee(''); setSwapNote(''); setSwapEmergency(false);
+    setSwapTarget(null); setSwapShiftKey(''); setSwapAssignmentId(''); setSwapNote(''); setSwapEmergency(false);
   };
 
   return <div className="page-stack">
@@ -207,10 +257,13 @@ function RotaPage({ rows, user, rota, setRota, busy, generate, patch, requestSwa
               const dayKey = dateKey(day);
               const assignment = assignments.find(item => String(item.employee?._id || item.employee) === String(employee._id) && dateKey(item.date) === dayKey);
               const leave = leaves.find(item => String(item.employee?._id || item.employee) === String(employee._id) && dateKey(item.startDate) <= dayKey && dateKey(item.endDate) >= dayKey);
-              const possiblePartners = employees.filter(person => String(person._id) !== String(employee._id) && assignments.some(item => String(item.employee?._id || item.employee) === String(person._id) && dateKey(item.date) === dayKey));
+              const possiblePartners = assignments
+                .filter(item => String(item.employee?._id || item.employee) !== String(employee._id) && dateKey(item.date) === dayKey)
+                .map(item => ({ assignment: item, employee: employees.find(person => String(person._id) === String(item.employee?._id || item.employee)) }))
+                .filter(partner => partner.employee);
               const status = assignment ? shiftStatus(assignment) : leave ? (leave.status === 'Approved' ? 'On Leave' : 'Leave Pending') : 'Off Duty';
               return <td key={`${employee._id}-${dateKey}`} className="rota-day-cell">
-                {assignment ? <div className="rota-cell-content"><span className="rota-shift-chip"><b>{assignment.shift?.name || 'Shift'}</b><small>{assignment.shift?.startTime || ''}{assignment.shift?.endTime ? `–${assignment.shift.endTime}` : ''}</small></span><span className={`shift-status ${status.toLowerCase().replaceAll(' ','-')}`}>{status}</span>{user.role === 'Employee' && String(assignment.employee?._id || assignment.employee) === String(user._id) && row.status === 'Published' && <button className="small-btn swap-trigger" onClick={() => { setSwapTarget({ assignment, partners: possiblePartners }); setSwapEmployee(''); setSwapEmergency(false); }}>Request swap</button>}</div>
+                {assignment ? <div className="rota-cell-content"><span className="rota-shift-chip"><b>{assignment.shift?.name || 'Shift'}</b><small>{assignment.shift?.startTime || ''}{assignment.shift?.endTime ? `–${assignment.shift.endTime}` : ''}</small></span><span className={`shift-status ${status.toLowerCase().replaceAll(' ','-')}`}>{status}</span>{user.role === 'Employee' && String(assignment.employee?._id || assignment.employee) === String(user._id) && row.status === 'Published' && <button className="small-btn swap-trigger" onClick={() => { setSwapTarget({ assignment, partners: possiblePartners }); setSwapShiftKey(''); setSwapAssignmentId(''); setSwapNote(''); setSwapEmergency(false); }}>Request swap</button>}</div>
                 : leave ? <span className={`rota-leave-chip ${leave.status.toLowerCase()}`}>{leave.status === 'Approved' ? 'On leave' : 'Pending leave'}<small>{leave.type}</small></span> : <span className="rota-off-chip">Off Duty</span>}
               </td>;
             })}</tr>)}</tbody></table>{!employees.length && <div className="empty-state">No active employees found for this rota.</div>}</div>
@@ -219,12 +272,13 @@ function RotaPage({ rows, user, rota, setRota, busy, generate, patch, requestSwa
       })}
       {!rows.length && <div className="empty-state">No rota schedules available yet. Generate a rota to see employees, shifts and leave together.</div>}
     </section>
-    {swapTarget && <div className="modal-backdrop" onMouseDown={e => { if (e.target === e.currentTarget) setSwapTarget(null); }}><form className="employee-modal" onSubmit={submitSwap}><div className="modal-header"><div><span className="eyebrow">SHIFT EXCHANGE</span><h2>Request a shift swap</h2></div><button type="button" className="icon-btn" onClick={() => setSwapTarget(null)}>×</button></div><p className="auth-sub">Your {swapTarget.assignment.shift?.name || 'assigned'} shift on {dateText(swapTarget.assignment.date)} will be exchanged with the selected colleague's shift on the same date, after manager approval.</p><div className="form-grid">{swapTarget.partners.length > 0 ? <label className="span-two">Swap with<select required value={swapEmployee} onChange={e => setSwapEmployee(e.target.value)}><option value="">Select colleague</option>{swapTarget.partners.map(person => <option key={person._id} value={person._id}>{person.name} · {person.department}</option>)}</select></label> : <p className="swap-unavailable">No colleagues with a shift on this date are available to exchange.</p>}<label className="span-two">Note (optional)<input value={swapNote} onChange={e => setSwapNote(e.target.value)} placeholder="Reason for swap"/></label><label className="span-two emergency-toggle"><input type="checkbox" checked={swapEmergency} onChange={e => setSwapEmergency(e.target.checked)}/><span>Mark as an emergency request for manager attention</span></label></div><div className="modal-footer"><button type="button" className="secondary-btn" onClick={() => setSwapTarget(null)}>Cancel</button><button className="primary-btn" disabled={!swapEmployee}>{swapEmergency ? 'Submit emergency request' : 'Submit request'}</button></div></form></div>}
+    {swapTarget && <div className="modal-backdrop" onMouseDown={e => { if (e.target === e.currentTarget) setSwapTarget(null); }}><form className="employee-modal" onSubmit={submitSwap}><div className="modal-header"><div><span className="eyebrow">SHIFT EXCHANGE</span><h2>Request a shift swap</h2></div><button type="button" className="icon-btn" onClick={() => setSwapTarget(null)}>×</button></div><p className="auth-sub">Choose a different shift type first, then select a colleague assigned to that shift on {dateText(swapTarget.assignment.date)}. A manager must approve the exchange.</p><div className="form-grid"><label className="span-two">Shift to swap to<select required value={swapShiftKey} onChange={e => { setSwapShiftKey(e.target.value); setSwapAssignmentId(''); }}><option value="">Select a shift type</option>{availableSwapShifts.map(type => <option key={type.key} value={type.key} disabled={type.disabled}>{type.label}{type.key === shiftTypeKey(swapTarget.assignment.shift) ? ' · Current shift' : type.disabled ? ' · No colleague scheduled' : ''}</option>)}</select></label><label className="span-two">Colleague on that shift<select required disabled={!swapShiftKey || !hasAvailableSwapShifts} value={swapAssignmentId} onChange={e => setSwapAssignmentId(e.target.value)}><option value="">Select a colleague</option>{matchingSwapPartners.map(partner => <option key={partner.assignment._id} value={partner.assignment._id}>{partner.employee.name} · {partner.employee.department}</option>)}</select></label>{!hasAvailableSwapShifts && <p className="swap-unavailable">{swapTarget.partners.length ? 'No colleagues are working a different shift type on this date.' : 'No colleagues with a shift on this date are available to exchange.'}</p>}<label className="span-two">Note (optional)<input value={swapNote} onChange={e => setSwapNote(e.target.value)} placeholder="Reason for swap"/></label><label className="span-two emergency-toggle"><input type="checkbox" checked={swapEmergency} onChange={e => setSwapEmergency(e.target.checked)}/><span>Mark as an emergency request for manager attention</span></label></div><div className="modal-footer"><button type="button" className="secondary-btn" onClick={() => setSwapTarget(null)}>Cancel</button><button className="primary-btn" disabled={!selectedSwapPartner}>{swapEmergency ? 'Submit emergency request' : 'Submit request'}</button></div></form></div>}
   </div>;
 }
 function SwapPage({ rows, user, patch, rotas, requestSwap, busy }) {
   const [assignmentId, setAssignmentId] = useState('');
-  const [requestedWith, setRequestedWith] = useState('');
+  const [targetShiftKey, setTargetShiftKey] = useState('');
+  const [targetAssignmentId, setTargetAssignmentId] = useState('');
   const [note, setNote] = useState('');
   const [emergency, setEmergency] = useState(false);
   const shiftOptions = (Array.isArray(rotas) ? rotas : []).flatMap(rota => {
@@ -236,45 +290,57 @@ function SwapPage({ rows, user, patch, rotas, requestSwap, busy }) {
         assignment,
         partners: assignments
           .filter(candidate => String(candidate.employee?._id || candidate.employee) !== String(user._id) && dateKey(candidate.date) === dateKey(assignment.date))
-          .map(candidate => people.get(String(candidate.employee?._id || candidate.employee)))
-          .filter(Boolean)
+          .map(candidate => ({ assignment: candidate, employee: people.get(String(candidate.employee?._id || candidate.employee)) }))
+          .filter(partner => partner.employee)
       }));
   });
   const selectedShift = shiftOptions.find(option => String(option.assignment._id) === assignmentId);
+  const availableTargetShifts = selectedShift
+    ? getShiftTypeOptions(selectedShift.partners.map(partner => partner.assignment), selectedShift.assignment.shift)
+    : [];
+  const hasAvailableTargetShifts = availableTargetShifts.some(type => !type.disabled);
+  const matchingPartners = selectedShift?.partners.filter(partner => shiftTypeKey(partner.assignment.shift) === targetShiftKey) || [];
+  const selectedPartner = matchingPartners.find(partner => String(partner.assignment._id) === targetAssignmentId);
 
   const submitRequest = async event => {
     event.preventDefault();
-    if (!selectedShift || !requestedWith) return;
+    if (!selectedShift || !selectedPartner) return;
     const submitted = await requestSwap({
       assignment: selectedShift.assignment._id,
-      requestedWith,
+      requestedAssignment: selectedPartner.assignment._id,
+      requestedWith: selectedPartner.employee._id,
       note,
       emergency
     });
     if (!submitted) return;
     setAssignmentId('');
-    setRequestedWith('');
+    setTargetShiftKey('');
+    setTargetAssignmentId('');
     setNote('');
     setEmergency(false);
   };
 
   return <div className="page-stack">
     {user.role === 'Employee' && <section className="panel">
-      <div className="panel-heading"><div><span className="eyebrow">SHIFT EXCHANGE</span><h2>Request a shift swap</h2><p>Select one of your published shifts and a colleague assigned on the same date. A manager must approve the request.</p></div></div>
+      <div className="panel-heading"><div><span className="eyebrow">SHIFT EXCHANGE</span><h2>Request a shift swap</h2><p>Select one of your published shifts, choose a different shift type, then select a colleague on that shift. A manager must approve the request.</p></div></div>
       <form className="swap-request-form" onSubmit={submitRequest}>
         {shiftOptions.length ? <div className="form-grid">
-          <label>My shift<select required value={assignmentId} onChange={event => { setAssignmentId(event.target.value); setRequestedWith(''); }}><option value="">Select a shift</option>{shiftOptions.map(({ assignment }) => <option key={assignment._id} value={assignment._id}>{assignment.shift?.name || 'Shift'} · {dateKey(assignment.date)} · {assignment.shift?.startTime || '--:--'}–{assignment.shift?.endTime || '--:--'}</option>)}</select></label>
-          <label>Swap with colleague<select required disabled={!selectedShift?.partners.length} value={requestedWith} onChange={event => setRequestedWith(event.target.value)}><option value="">Select a colleague</option>{selectedShift?.partners.map(person => <option key={person._id} value={person._id}>{person.name} · {person.department}</option>)}</select></label>
+          <label>My shift<select required value={assignmentId} onChange={event => { setAssignmentId(event.target.value); setTargetShiftKey(''); setTargetAssignmentId(''); }}><option value="">Select a shift</option>{SHIFT_TYPES.map(type => {
+            const typeAssignments = shiftOptions.filter(option => shiftTypeKey(option.assignment.shift) === type.key);
+            return <optgroup key={type.key} label={type.label}>{typeAssignments.length ? typeAssignments.map(({ assignment }) => <option key={assignment._id} value={assignment._id}>{shiftTypeLabel(assignment.shift)} · {dateKey(assignment.date)} · {assignment.shift?.startTime || '--:--'}–{assignment.shift?.endTime || '--:--'}</option>) : <option disabled value={`unavailable-${type.key}`}>No published assignment</option>}</optgroup>;
+          })}{shiftOptions.filter(option => !shiftTypeKey(option.assignment.shift)).length > 0 && <optgroup label="Other shifts">{shiftOptions.filter(option => !shiftTypeKey(option.assignment.shift)).map(({ assignment }) => <option key={assignment._id} value={assignment._id}>{assignment.shift?.name || 'Shift'} · {dateKey(assignment.date)} · {assignment.shift?.startTime || '--:--'}–{assignment.shift?.endTime || '--:--'}</option>)}</optgroup>}</select></label>
+          <label>Shift to swap to<select required disabled={!hasAvailableTargetShifts} value={targetShiftKey} onChange={event => { setTargetShiftKey(event.target.value); setTargetAssignmentId(''); }}><option value="">Select a shift type</option>{availableTargetShifts.map(type => <option key={type.key} value={type.key} disabled={type.disabled}>{type.label}{type.key === shiftTypeKey(selectedShift?.assignment.shift) ? ' · Current shift' : type.disabled ? ' · No colleague scheduled' : ''}</option>)}</select></label>
+          <label className="span-two">Colleague on that shift<select required disabled={!targetShiftKey} value={targetAssignmentId} onChange={event => setTargetAssignmentId(event.target.value)}><option value="">Select a colleague</option>{matchingPartners.map(partner => <option key={partner.assignment._id} value={partner.assignment._id}>{partner.employee.name} · {partner.employee.department}</option>)}</select></label>
           <label className="span-two">Note (optional)<input value={note} onChange={event => setNote(event.target.value)} placeholder="Reason for swap"/></label>
           <label className="span-two emergency-toggle"><input type="checkbox" checked={emergency} onChange={event => setEmergency(event.target.checked)}/><span>Mark as an emergency request for manager attention</span></label>
         </div> : <p className="swap-unavailable">No published shifts are available for swap requests.</p>}
-        {selectedShift && !selectedShift.partners.length && <p className="swap-unavailable">No colleagues with a shift on this date are available to exchange.</p>}
-        <div className="modal-footer"><button className="primary-btn" disabled={busy || !selectedShift || !requestedWith}>{busy ? 'Submitting...' : emergency ? 'Submit emergency request' : 'Submit request'}</button></div>
+        {selectedShift && !hasAvailableTargetShifts && <p className="swap-unavailable">{selectedShift.partners.length ? 'No colleagues are working a different shift type on this date.' : 'No colleagues with a shift on this date are available to exchange.'}</p>}
+        <div className="modal-footer"><button className="primary-btn" disabled={busy || !selectedShift || !selectedPartner}>{busy ? 'Submitting...' : emergency ? 'Submit emergency request' : 'Submit request'}</button></div>
       </form>
     </section>}
     <section className="panel">
       <div className="panel-heading"><div><span className="eyebrow">SHIFT EXCHANGE</span><h2>Shift swap requests</h2><p>Emergency requests are prioritized for review. All requests still require manager approval.</p></div></div>
-      <div className="table-scroll"><table className="data-table"><thead><tr><th>REQUESTED BY</th><th>SWAP WITH</th><th>SHIFT / DATE & TIME</th><th>NOTE</th><th>PRIORITY</th><th>STATUS</th>{user.role !== 'Employee' && <th>ACTIONS</th>}</tr></thead><tbody>{rows.map(row => <tr key={row._id}><td>{row.requester?.name || '—'}</td><td>{row.requestedWith?.name || '—'}</td><td>{row.shiftDetails?.shift?.name || 'Shift'}<small className="cell-sub">{row.shiftDetails?.date ? dateKey(row.shiftDetails.date) : '—'}{row.shiftDetails?.shift?.startTime ? ` · ${row.shiftDetails.shift.startTime}–${row.shiftDetails.shift.endTime || ''}` : ''}</small></td><td>{row.note || '—'}</td><td>{row.emergency ? <span className="emergency-badge">Emergency</span> : '—'}</td><td><span className={`status-pill ${row.status.toLowerCase()}`}>{row.status}</span></td>{user.role !== 'Employee' && <td>{row.status === 'Pending' ? <div className="actions"><button className="small-btn approve" onClick={() => patch(`/swaps/${row._id}/review`, { status: 'Approved' })}>Approve & exchange</button><button className="small-btn reject" onClick={() => patch(`/swaps/${row._id}/review`, { status: 'Rejected' })}>Reject</button></div> : row.reviewedBy?.name || 'Reviewed'}</td>}</tr>)}</tbody></table>{!rows.length && <div className="empty-state">{user.role === 'Employee' ? 'No shift swap requests yet. Submit one using the form above.' : 'No shift swap requests yet.'}</div>}</div>
+      <div className="table-scroll"><table className="data-table"><thead><tr><th>REQUESTED BY</th><th>SWAP WITH</th><th>SHIFT EXCHANGE / DATE & TIME</th><th>NOTE</th><th>PRIORITY</th><th>STATUS</th>{user.role !== 'Employee' && <th>ACTIONS</th>}</tr></thead><tbody>{rows.map(row => <tr key={row._id}><td>{row.requester?.name || '—'}</td><td>{row.requestedWith?.name || '—'}</td><td>{row.shiftDetails?.shift?.name || 'Shift'}{row.requestedShiftDetails?.shift?.name ? ` → ${row.requestedShiftDetails.shift.name}` : ''}<small className="cell-sub">{row.shiftDetails?.date ? dateKey(row.shiftDetails.date) : '—'}{row.shiftDetails?.shift?.startTime ? ` · ${row.shiftDetails.shift.startTime}–${row.shiftDetails.shift.endTime || ''}` : ''}{row.requestedShiftDetails?.shift?.startTime ? ` → ${row.requestedShiftDetails.shift.startTime}–${row.requestedShiftDetails.shift.endTime || ''}` : ''}</small></td><td>{row.note || '—'}</td><td>{row.emergency ? <span className="emergency-badge">Emergency</span> : '—'}</td><td><span className={`status-pill ${row.status.toLowerCase()}`}>{row.status}</span></td>{user.role !== 'Employee' && <td>{row.status === 'Pending' ? <div className="actions"><button className="small-btn approve" onClick={() => patch(`/swaps/${row._id}/review`, { status: 'Approved' })}>Approve & exchange</button><button className="small-btn reject" onClick={() => patch(`/swaps/${row._id}/review`, { status: 'Rejected' })}>Reject</button></div> : row.reviewedBy?.name || 'Reviewed'}</td>}</tr>)}</tbody></table>{!rows.length && <div className="empty-state">{user.role === 'Employee' ? 'No shift swap requests yet. Submit one using the form above.' : 'No shift swap requests yet.'}</div>}</div>
     </section>
   </div>;
 }

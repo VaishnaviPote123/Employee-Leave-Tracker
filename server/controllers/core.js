@@ -2,7 +2,9 @@ const { User, Leave, Balance, Shift, Requirement, Rota, Swap } = require('../mod
 const audit = require('../utils/audit');
 const { regenerateAffected } = require('../services/automation');
 const departments = require('../config/departments');
+const YEARLY_LEAVE_ALLOWANCE = 40;
 const id = value => String(value?._id || value);
+const dateKey = value => new Date(value).toISOString().slice(0, 10);
 
 exports.me = async (req, res) => res.json(req.user);
 exports.departments = async (req, res) => res.json(departments);
@@ -117,28 +119,39 @@ exports.deleteRota = async (req, res) => {
   // Published rotas can be removed only by Admin. Managers may delete their own drafts.
   if (rota.status === 'Published' && req.user.role !== 'Admin') return res.status(403).json({ message: 'Only an Admin can delete a published rota.' });
   const assignmentIds = rota.assignments.map(a => a._id);
-  await Swap.deleteMany({ assignment: { $in: assignmentIds } });
+  await Swap.deleteMany({ $or: [{ assignment: { $in: assignmentIds } }, { requestedAssignment: { $in: assignmentIds } }] });
   await Rota.deleteOne({ _id: rota._id });
   await audit(req.user._id, `Rota ${rota.status.toLowerCase()} deleted`, 'Rota', rota._id, { department: rota.department, startDate: rota.startDate, endDate: rota.endDate });
   res.json({ message: 'Rota deleted successfully.' });
 };
 
 exports.swapRequest = async (req, res) => {
-  const { assignment: assignmentId, requestedWith: requestedWithId, note, emergency } = req.body;
-  if (!assignmentId || !requestedWithId) return res.status(400).json({ message: 'Select a shift and an employee to swap with.' });
+  const { assignment: assignmentId, requestedAssignment: requestedAssignmentId, requestedWith: requestedWithId, note, emergency } = req.body;
+  if (!assignmentId || !requestedAssignmentId || !requestedWithId) return res.status(400).json({ message: 'Select your shift, a different shift, and a colleague to swap with.' });
   if (emergency !== undefined && typeof emergency !== 'boolean') return res.status(400).json({ message: 'Emergency must be a boolean value.' });
   if (id(req.user._id) === String(requestedWithId)) return res.status(400).json({ message: 'You cannot request a swap with yourself.' });
   const rota = await Rota.findOne({ status: 'Published', 'assignments._id': assignmentId });
   if (!rota) return res.status(404).json({ message: 'Published shift assignment not found.' });
   const assignment = rota.assignments.id(assignmentId);
+  if (!assignment) return res.status(404).json({ message: 'Published shift assignment not found.' });
   if (id(assignment.employee) !== id(req.user._id)) return res.status(403).json({ message: 'You can only request a swap for your own shift.' });
   const partner = await User.findOne({ _id: requestedWithId, active: true, role: 'Employee', department: req.user.department });
   if (!partner) return res.status(400).json({ message: 'Choose an active employee in your department.' });
-  const matchingAssignment = rota.assignments.find(item => id(item.employee) === id(partner._id) && new Date(item.date).toISOString().slice(0, 10) === new Date(assignment.date).toISOString().slice(0, 10));
-  if (!matchingAssignment) return res.status(400).json({ message: 'That employee does not have a shift on the same date to exchange.' });
-  const existing = await Swap.findOne({ assignment: assignmentId, status: 'Pending' });
+  const matchingAssignment = rota.assignments.id(requestedAssignmentId);
+  if (!matchingAssignment || id(matchingAssignment.employee) !== id(partner._id) || dateKey(matchingAssignment.date) !== dateKey(assignment.date)) {
+    return res.status(400).json({ message: 'Choose a shift assigned to that colleague on the same date as your shift.' });
+  }
+  if (id(matchingAssignment.shift) === id(assignment.shift)) return res.status(400).json({ message: 'Choose a colleague working a different shift.' });
+  const involvedAssignments = [assignmentId, requestedAssignmentId];
+  const existing = await Swap.findOne({
+    status: 'Pending',
+    $or: [
+      { assignment: { $in: involvedAssignments } },
+      { requestedAssignment: { $in: involvedAssignments } }
+    ]
+  });
   if (existing) return res.status(409).json({ message: 'A swap request is already pending for this shift.' });
-  const swap = await Swap.create({ requester: req.user._id, assignment: assignmentId, requestedWith: partner._id, note, emergency: emergency === true });
+  const swap = await Swap.create({ requester: req.user._id, assignment: assignmentId, requestedAssignment: requestedAssignmentId, requestedWith: partner._id, note, emergency: emergency === true });
   await audit(req.user._id, 'Shift swap requested', 'Swap', swap._id, { emergency: swap.emergency });
   res.status(201).json(swap);
 };
@@ -147,10 +160,15 @@ exports.swaps = async (req, res) => {
   if (req.user.role === 'Employee') filter = { $or: [{ requester: req.user._id }, { requestedWith: req.user._id }] };
   let items = await Swap.find(filter).populate('requester requestedWith reviewedBy', 'name department').sort({ emergency: -1, createdAt: -1 });
   if (req.user.role === 'Manager') items = items.filter(item => item.requester?.department === req.user.department && item.requestedWith?.department === req.user.department);
-  const rotas = await Rota.find({ 'assignments._id': { $in: items.map(item => item.assignment) } }).populate('assignments.shift');
+  const assignmentIds = items.flatMap(item => [item.assignment, item.requestedAssignment].filter(Boolean));
+  const rotas = await Rota.find({ 'assignments._id': { $in: assignmentIds } }).populate('assignments.shift');
   const assignmentMap = new Map();
   rotas.forEach(rota => rota.assignments.forEach(assignment => assignmentMap.set(id(assignment._id), { date: assignment.date, shift: assignment.shift, department: assignment.department || rota.department })));
-  res.json(items.map(item => ({ ...item.toObject(), shiftDetails: assignmentMap.get(id(item.assignment)) || null })));
+  res.json(items.map(item => ({
+    ...item.toObject(),
+    shiftDetails: assignmentMap.get(id(item.assignment)) || null,
+    requestedShiftDetails: item.requestedAssignment ? assignmentMap.get(id(item.requestedAssignment)) || null : null
+  })));
 };
 exports.reviewSwap = async (req, res) => {
   if (!['Approved', 'Rejected'].includes(req.body.status)) return res.status(400).json({ message: 'Status must be Approved or Rejected.' });
@@ -163,8 +181,14 @@ exports.reviewSwap = async (req, res) => {
     const rota = await Rota.findOne({ status: 'Published', 'assignments._id': swap.assignment });
     if (!rota) return res.status(404).json({ message: 'The published rota for this shift no longer exists.' });
     const requestedAssignment = rota.assignments.id(swap.assignment);
-    const partnerAssignment = rota.assignments.find(item => id(item.employee) === id(swap.requestedWith._id) && new Date(item.date).toISOString().slice(0, 10) === new Date(requestedAssignment.date).toISOString().slice(0, 10));
-    if (!requestedAssignment || !partnerAssignment) return res.status(400).json({ message: 'The two employees must both have a shift on the same date.' });
+    if (!requestedAssignment) return res.status(400).json({ message: "The requester's shift is no longer on the published rota." });
+    const partnerAssignment = swap.requestedAssignment
+      ? rota.assignments.id(swap.requestedAssignment)
+      : rota.assignments.find(item => id(item.employee) === id(swap.requestedWith._id) && dateKey(item.date) === dateKey(requestedAssignment.date));
+    if (!partnerAssignment || id(partnerAssignment.employee) !== id(swap.requestedWith._id) || dateKey(partnerAssignment.date) !== dateKey(requestedAssignment.date)) {
+      return res.status(400).json({ message: "The selected colleague's shift is no longer available on the same date." });
+    }
+    if (swap.requestedAssignment && id(partnerAssignment.shift) === id(requestedAssignment.shift)) return res.status(400).json({ message: 'The selected shift is no longer a different shift type.' });
     const swapDate = new Date(requestedAssignment.date);
     const leaveConflict = await Leave.findOne({
       employee: { $in: [swap.requester._id, swap.requestedWith._id] },
@@ -192,12 +216,30 @@ exports.dashboard = async (req, res) => {
     const departmentUsers = await User.find({ department: req.user.department }).distinct('_id');
     leaveFilter.employee = { $in: departmentUsers };
   }
-  const [employees, pendingLeaves, approvedLeaves, publishedRotas, myPending] = await Promise.all([
+  const year = new Date().getUTCFullYear();
+  const yearStart = new Date(Date.UTC(year, 0, 1));
+  const nextYearStart = new Date(Date.UTC(year + 1, 0, 1));
+  const approvedLeaveRequests = req.user.role === 'Employee'
+    ? Leave.countDocuments({
+      employee: req.user._id,
+      status: 'Approved',
+      startDate: { $gte: yearStart, $lt: nextYearStart }
+    })
+    : Promise.resolve(0);
+  const [employees, pendingLeaves, approvedLeaves, publishedRotas, myPending, yearLeaveCount] = await Promise.all([
     User.countDocuments(employeeFilter), Leave.countDocuments({ ...leaveFilter, status: 'Pending' }),
     Leave.countDocuments({ ...leaveFilter, status: 'Approved' }), Rota.countDocuments(rotaFilter),
-    Leave.countDocuments({ employee: req.user._id, status: 'Pending' })
+    Leave.countDocuments({ employee: req.user._id, status: 'Pending' }), approvedLeaveRequests
   ]);
-  res.json({ employees, pendingLeaves, approvedLeaves, publishedRotas, myPendingLeaves: myPending });
+  const leaveBalance = req.user.role === 'Employee'
+    ? {
+      year,
+      allowance: YEARLY_LEAVE_ALLOWANCE,
+      used: yearLeaveCount,
+      remaining: Math.max(0, YEARLY_LEAVE_ALLOWANCE - yearLeaveCount)
+    }
+    : undefined;
+  res.json({ employees, pendingLeaves, approvedLeaves, publishedRotas, myPendingLeaves: myPending, ...(leaveBalance ? { leaveBalance } : {}) });
 };
 exports.exportLeaves = async (req, res) => {
   const filter = req.user.role === 'Manager' ? {} : {};

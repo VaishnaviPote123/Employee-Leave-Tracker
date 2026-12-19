@@ -3,17 +3,24 @@ const assert = require('node:assert/strict');
 const { Audit, User } = require('../models');
 const auth = require('../controllers/auth');
 const employees = require('../controllers/employees');
+const automation = require('../services/automation');
 
 const originalFindOne = User.findOne;
 const originalCreate = User.create;
 const originalFindById = User.findById;
 const originalAuditCreate = Audit.create;
+const originalAddEmployeeToRotas = automation.addEmployeeToRotas;
+
+test.beforeEach(() => {
+  automation.addEmployeeToRotas = async () => ({ updated: 0, warnings: [] });
+});
 
 test.afterEach(() => {
   User.findOne = originalFindOne;
   User.create = originalCreate;
   User.findById = originalFindById;
   Audit.create = originalAuditCreate;
+  automation.addEmployeeToRotas = originalAddEmployeeToRotas;
 });
 
 const response = () => ({

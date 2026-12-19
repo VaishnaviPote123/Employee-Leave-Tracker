@@ -1,6 +1,7 @@
 const mongoose = require('mongoose');
 const { User, Leave, Balance, Swap, Rota, Audit } = require('../models');
 const audit = require('../utils/audit');
+const automation = require('../services/automation');
 
 const isAdmin = (user) => user.role === 'Admin';
 const sameDepartment = (actor, target) => isAdmin(actor) || String(actor.department || '') === String(target.department || '');
@@ -40,6 +41,11 @@ exports.create = async (req, res) => {
   });
   await audit(req.user._id, 'Employee created', 'User', user._id, { email: user.email, role: user.role, department: user.department });
   const output = user.toObject(); delete output.password;
+  if (user.role === 'Employee') {
+    const rotaSync = await automation.addEmployeeToRotas(user, req.user);
+    output.rotasUpdated = rotaSync.updated;
+    if (rotaSync.warnings.length) output.rotaSyncWarning = 'Employee created, but one or more rotas could not be updated.';
+  }
   res.status(201).json(output);
 };
 
@@ -97,7 +103,12 @@ exports.remove = async (req, res) => {
   const assignmentIds = assignments.map(a => a.assignmentId);
   await Promise.all([
     Leave.deleteMany({ employee: userId }), Balance.deleteMany({ employee: userId }),
-    Swap.deleteMany({ $or: [{ requester: userId }, { requestedWith: userId }, { assignment: { $in: assignmentIds } }] })
+    Swap.deleteMany({ $or: [
+      { requester: userId },
+      { requestedWith: userId },
+      { assignment: { $in: assignmentIds } },
+      { requestedAssignment: { $in: assignmentIds } }
+    ] })
   ]);
   if (rotaIds.length) await Rota.updateMany({ _id: { $in: rotaIds } }, { $pull: { assignments: { employee: userId } } });
   await User.deleteOne({ _id: userId });

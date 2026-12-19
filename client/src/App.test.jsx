@@ -20,8 +20,8 @@ const rota = {
   revision: 1,
   status: 'Published',
   assignments: [
-    { _id: 'assignment-1', employee, date: shiftDate, shift: { name: 'Morning', startTime: '09:00', endTime: '17:00' } },
-    { _id: 'assignment-2', employee: colleague, date: shiftDate, shift: { name: 'Afternoon', startTime: '13:00', endTime: '21:00' } }
+    { _id: 'assignment-1', employee, date: shiftDate, shift: { _id: 'shift-morning', name: 'Morning', startTime: '09:00', endTime: '17:00' } },
+    { _id: 'assignment-2', employee: colleague, date: shiftDate, shift: { _id: 'shift-afternoon', name: 'Afternoon', startTime: '13:00', endTime: '21:00' } }
   ],
   employees: [employee, colleague],
   leaves: []
@@ -55,12 +55,15 @@ describe('emergency shift swaps', () => {
     fireEvent.click(screen.getByRole('button', { name: /Rota/ }));
     fireEvent.click(await screen.findByRole('button', { name: 'Request swap' }));
     fireEvent.click(screen.getByLabelText('Mark as an emergency request for manager attention'));
-    fireEvent.change(screen.getByLabelText('Swap with'), { target: { value: colleague._id } });
+    expect(screen.getByRole('option', { name: 'Night Shift · No colleague scheduled' }).disabled).toBe(true);
+    fireEvent.change(screen.getByLabelText('Shift to swap to'), { target: { value: 'AFT' } });
+    fireEvent.change(screen.getByLabelText('Colleague on that shift'), { target: { value: 'assignment-2' } });
     fireEvent.click(screen.getByRole('button', { name: 'Submit emergency request' }));
 
     await waitFor(() => {
       expect(api.post).toHaveBeenCalledWith('/swaps', {
         assignment: 'assignment-1',
+        requestedAssignment: 'assignment-2',
         requestedWith: colleague._id,
         note: '',
         emergency: true
@@ -77,12 +80,14 @@ describe('emergency shift swaps', () => {
     render(<App />);
     fireEvent.click(screen.getByRole('button', { name: /Rota/ }));
     fireEvent.click(await screen.findByRole('button', { name: 'Request swap' }));
-    fireEvent.change(screen.getByLabelText('Swap with'), { target: { value: colleague._id } });
+    fireEvent.change(screen.getByLabelText('Shift to swap to'), { target: { value: 'AFT' } });
+    fireEvent.change(screen.getByLabelText('Colleague on that shift'), { target: { value: 'assignment-2' } });
     fireEvent.click(screen.getByRole('button', { name: 'Submit request' }));
 
     await waitFor(() => {
       expect(api.post).toHaveBeenCalledWith('/swaps', {
         assignment: 'assignment-1',
+        requestedAssignment: 'assignment-2',
         requestedWith: colleague._id,
         note: '',
         emergency: false
@@ -127,17 +132,38 @@ describe('emergency shift swaps', () => {
     render(<App />);
     fireEvent.click(screen.getByRole('button', { name: 'Swaps' }));
     fireEvent.change(await screen.findByLabelText('My shift'), { target: { value: 'assignment-1' } });
-    fireEvent.change(screen.getByLabelText('Swap with colleague'), { target: { value: colleague._id } });
+    fireEvent.change(screen.getByLabelText('Shift to swap to'), { target: { value: 'AFT' } });
+    fireEvent.change(screen.getByLabelText('Colleague on that shift'), { target: { value: 'assignment-2' } });
     fireEvent.click(screen.getByRole('button', { name: 'Submit request' }));
 
     await waitFor(() => {
       expect(api.post).toHaveBeenCalledWith('/swaps', {
         assignment: 'assignment-1',
+        requestedAssignment: 'assignment-2',
         requestedWith: colleague._id,
         note: '',
         emergency: false
       });
     });
+
+  });
+
+  it('shows fixed Morning, Afternoon, and Night choices while disabling unavailable types', async () => {
+    setUser('Employee');
+    api.get.mockImplementation(path => Promise.resolve({ data: path === '/rota' ? [rota] : [] }));
+
+    render(<App />);
+    fireEvent.click(screen.getByRole('button', { name: 'Swaps' }));
+    fireEvent.change(await screen.findByLabelText('My shift'), { target: { value: 'assignment-1' } });
+
+    const targetShift = screen.getByLabelText('Shift to swap to');
+    expect(screen.getByRole('group', { name: 'Morning Shift' })).toBeTruthy();
+    expect(screen.getByRole('group', { name: 'Afternoon Shift' })).toBeTruthy();
+    expect(screen.getByRole('group', { name: 'Night Shift' })).toBeTruthy();
+    expect(screen.getByRole('option', { name: 'Morning Shift · Current shift' }).disabled).toBe(true);
+    expect(screen.getByRole('option', { name: 'Afternoon Shift' }).disabled).toBe(false);
+    expect(screen.getByRole('option', { name: 'Night Shift · No colleague scheduled' }).disabled).toBe(true);
+    expect(targetShift.options).toHaveLength(4);
   });
 
   it('shows the request action and explains when no colleague has a matching shift', async () => {
@@ -151,6 +177,24 @@ describe('emergency shift swaps', () => {
     expect(await screen.findByText('No colleagues with a shift on this date are available to exchange.')).toBeTruthy();
     expect(screen.getByRole('button', { name: 'Submit request' }).disabled).toBe(true);
   });
+
+  it('excludes colleagues working the same shift type from the rota swap options', async () => {
+    const sameShiftRota = {
+      ...rota,
+      assignments: [
+        rota.assignments[0],
+        { ...rota.assignments[1], shift: rota.assignments[0].shift }
+      ]
+    };
+    setUser('Employee');
+    api.get.mockImplementation(path => Promise.resolve({ data: path === '/rota' ? [sameShiftRota] : {} }));
+
+    render(<App />);
+    fireEvent.click(screen.getByRole('button', { name: /Rota/ }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Request swap' }));
+
+    expect(await screen.findByText('No colleagues are working a different shift type on this date.')).toBeTruthy();
+  });
 });
 
 describe('account registration', () => {
@@ -159,6 +203,31 @@ describe('account registration', () => {
   beforeEach(() => {
     localStorage.clear();
     vi.clearAllMocks();
+  });
+
+  describe('employee dashboard leave balance', () => {
+    afterEach(cleanup);
+
+    beforeEach(() => {
+      localStorage.clear();
+      vi.clearAllMocks();
+    });
+
+    it('shows remaining yearly leave days and keeps the employee status active', async () => {
+      setUser('Employee');
+      api.get.mockImplementation(path => Promise.resolve({
+        data: path === '/dashboard'
+          ? { leaveBalance: { year: 2026, allowance: 40, used: 5, remaining: 35 } }
+          : {}
+      }));
+
+      render(<App />);
+
+      expect(await screen.findByText('Leaves remaining')).toBeTruthy();
+      expect(screen.getByText('35')).toBeTruthy();
+      expect(screen.getByText('5 of 40 leaves used in 2026')).toBeTruthy();
+      expect(screen.getByText('Active')).toBeTruthy();
+    });
   });
 
   it('submits the selected department and requested role', async () => {

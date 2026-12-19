@@ -4,10 +4,13 @@
 ## 2. Features and functionality
 - JWT sign-in and bcrypt password hashing.
 - Leave submission, cancellation, approval, rejection, and CSV export.
+- Employee dashboard leave balance with a 40-request calendar-year allowance; each approved leave request across all leave types reduces the remaining balance by one, while employee account access stays Active.
 - Shift templates and staffing requirements.
 - Draft and published rotas, generated with approved leave, skills, weekly-hour limits, overlapping shifts, and minimum rest time considered.
+- Weekly rota generation and automatic publication every Saturday at 18:00 Asia/Kolkata for the next Monday–Sunday; a scheduled run skips publication if an existing published rota overlaps that week. Current rota generation keeps Saturday and Sunday unassigned.
+- New active employees are added to applicable current Draft and Published rotas without changing other employees' assignments; deleted employees and their swap references are removed from rotas.
 - Employee-by-day rota calendar with shift times, live shift status, leave status, and off-duty days.
-- Shift-swap requests from the Swaps page or a published rota. Employees select a shift and a colleague scheduled on the same date; Managers review and approve or reject requests. Emergency requests are prioritized but still require approval and pass the same leave-conflict checks.
+- Shift-swap requests from the Swaps page or a published rota. Employees select a published shift and then a different Morning, Afternoon, or Night shift type with an available colleague assigned to that exact shift on the same date; Managers review and approve or reject requests. Emergency requests are prioritized but still require approval and pass the same leave-conflict checks.
 - Dashboard summaries and audit events for important operations.
 - Responsive layouts for desktop, tablet, and mobile.
 
