@@ -92,9 +92,9 @@ Open `http://localhost:5173`. The API runs at `http://localhost:5000/api`; its h
 
 
 ## 7. Short demonstration
-![alt text](3.png) 
-![alt text](2.png)
  ![alt text](1.png)
+ ![alt text](2.png)
+ ![alt text](3.png) 
 
 ## 8. AI development experience — Code0
 
